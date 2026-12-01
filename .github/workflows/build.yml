@@ -1,0 +1,62 @@
+name: Build Seal APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download repo files
+        uses: actions/checkout@v4
+
+      - name: Unzip source code
+        run: |
+          ZIP_FILE=$(find . -maxdepth 1 -name "*.zip" | head -n 1)
+          unzip -q "$ZIP_FILE"
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Create signing key
+        working-directory: Seal-main
+        run: |
+          keytool -genkeypair -v \
+            -keystore "$GITHUB_WORKSPACE/custom.keystore" \
+            -alias customseal \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass custompass -keypass custompass \
+            -dname "CN=CustomSeal, OU=Personal, O=Personal, L=Local, S=Local, C=US"
+          cat <<EOF > keystore.properties
+          storeFile=$GITHUB_WORKSPACE/custom.keystore
+          storePassword=custompass
+          keyAlias=customseal
+          keyPassword=custompass
+          EOF
+
+      - name: Build APK
+        working-directory: Seal-main
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleGenericRelease -PnoSplits
+
+      - name: Publish APK to Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "v1.0-build-${{ github.run_number }}" \
+            Seal-main/app/build/outputs/apk/generic/release/*.apk \
+            --title "Custom Seal Build #${{ github.run_number }}" \
+            --notes "Custom Seal APK with Quick Download as the only share option."
