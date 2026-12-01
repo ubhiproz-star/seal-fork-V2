@@ -16,23 +16,36 @@ jobs:
       - name: Download repo files
         uses: actions/checkout@v4
 
-      - name: Unzip source code
+      - name: Prepare source code
         run: |
-          ZIP_FILE=$(find . -maxdepth 1 -name "*.zip" | head -n 1)
-          unzip -q "$ZIP_FILE"
+          ZIP_FILE=$(find . -maxdepth 2 -name "*.zip" | head -n 1)
+          if [ -n "$ZIP_FILE" ]; then
+            echo "Unzipping $ZIP_FILE..."
+            unzip -qo "$ZIP_FILE"
+          fi
+          GRADLEW_PATH=$(find . -maxdepth 3 -name "gradlew" | head -n 1)
+          if [ -z "$GRADLEW_PATH" ]; then
+            echo "ERROR: No Seal ZIP file or gradlew found. Upload the ZIP to the repo root."
+            ls -la
+            exit 1
+          fi
+          PROJECT_DIR=$(dirname "$GRADLEW_PATH")
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Using project directory: $PROJECT_DIR"
 
       - name: Set up Java 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           java-version: '21'
           distribution: 'temurin'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Accept Android SDK licenses
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
 
       - name: Create signing key
-        working-directory: Seal-main
         run: |
+          cd "$PROJECT_DIR"
           keytool -genkeypair -v \
             -keystore "$GITHUB_WORKSPACE/custom.keystore" \
             -alias customseal \
@@ -47,8 +60,8 @@ jobs:
           EOF
 
       - name: Build APK
-        working-directory: Seal-main
         run: |
+          cd "$PROJECT_DIR"
           chmod +x gradlew
           ./gradlew assembleGenericRelease -PnoSplits
 
@@ -56,7 +69,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          APK_FILE=$(find "$PROJECT_DIR/app/build/outputs/apk/generic/release" -name "*.apk" | head -n 1)
           gh release create "v1.0-build-${{ github.run_number }}" \
-            Seal-main/app/build/outputs/apk/generic/release/*.apk \
+            "$APK_FILE" \
             --title "Custom Seal Build #${{ github.run_number }}" \
             --notes "Custom Seal APK with Quick Download as the only share option."
